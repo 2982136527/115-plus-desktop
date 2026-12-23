@@ -26,6 +26,7 @@
 //! | `download` | HTTP 多分片并发下载、断点续传、限速 |
 //! | `upload`   | 115 网盘 OSS 上传、分片、队列调度 |
 //! | `subtitle` | 系统字体扫描、ASS 字幕字体匹配 |
+//! | `mount`    | 115 文件夹挂载为本地文件夹（本地 WebDAV 服务） |
 
 use std::sync::Arc;
 
@@ -37,6 +38,7 @@ use tauri_plugin_pinia::ManagerExt as PiniaManagerExt;
 use tauri_plugin_window_state::StateFlags;
 
 mod download;
+pub mod mount;
 mod proxy;
 mod subtitle;
 mod tray;
@@ -185,6 +187,7 @@ pub fn run() {
 
             upload::init(app).map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?;
             download::init(app).map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?;
+            mount::init(app);
             tray::create(app.handle())?;
 
             log::info!("应用初始化完成");
@@ -238,6 +241,16 @@ pub fn run() {
             download::queue::download_retry_folder,
             download::queue::download_pause_all,
             download::queue::download_resume_all,
+            // 挂载
+            mount::bridge::mount_provide_api_response,
+            mount::bridge::mount_provide_api_error,
+            mount::mount_start,
+            mount::mount_stop,
+            mount::mount_get_status,
+            mount::mount_fuse_available,
+            mount::platform::mount_to_local,
+            mount::platform::mount_unmount_local,
+            mount::platform::mount_fix_windows_env,
         ])
         // ---- 运行 ----
         .build(tauri::generate_context!())

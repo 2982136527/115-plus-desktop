@@ -41,6 +41,11 @@ const router = createRouter({
           component: () => import('@/views/Upload/UploadView.vue'),
         },
         {
+          path: 'mount',
+          name: 'Mount',
+          component: () => import('@/views/Mount/MountView.vue'),
+        },
+        {
           path: 'setting',
           name: 'Setting',
           component: () => import('@/views/Setting/SettingView.vue'),

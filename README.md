@@ -62,6 +62,12 @@
 - [x] 文件还原
 - [x] 删除/清空回收站
 
+### 文件夹挂载
+
+- [x] 文件夹挂载为本地文件夹（FUSE / WebDAV）
+- [x] 一键挂载到系统（Windows 盘符 / macOS Finder / Linux gio）
+- [x] 允许局域网访问（HTTP Basic 认证）
+
 ### 系统
 
 - [x] 应用内自动更新

@@ -78,6 +78,27 @@ export const useSettingStore = defineStore(
       uploadProxy: '',
     });
 
+    const mountSetting = ref({
+      /** 是否随应用启动自动挂载 */
+      enabled: false,
+      /** 要挂载的 115 文件夹 cid */
+      cid: '',
+      /** 文件夹名称（仅用于展示与默认挂载目录） */
+      name: '',
+      /** 挂载方式：fuse（Linux 真实目录）/ webdav（本地 WebDAV 服务） */
+      mode: 'webdav' as 'fuse' | 'webdav',
+      /** FUSE 挂载点，留空时使用 ~/115/<文件夹名> */
+      fusePath: '',
+      /** WebDAV 端口 */
+      port: 11500,
+      /** 是否允许局域网访问（启用 HTTP Basic 认证） */
+      allowLan: false,
+      /** 局域网访问的用户名 */
+      username: '115plus',
+      /** 局域网访问的密码 */
+      password: '',
+    });
+
     const subtitleStyleSetting = ref({
       /** 是否默认开启字幕 */
       defaultEnabled: true,
@@ -105,6 +126,7 @@ export const useSettingStore = defineStore(
       uploadSetting,
       proxySetting,
       subtitleStyleSetting,
+      mountSetting,
     };
   },
   {
