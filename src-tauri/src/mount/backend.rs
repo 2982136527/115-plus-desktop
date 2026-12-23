@@ -44,13 +44,27 @@ pub struct CloudItem {
     pub modified: u64,
 }
 
+/// 下载直链及其绑定的 User-Agent。
+///
+/// 115 的直链与申请直链时使用的 User-Agent 绑定，CDN 会校验；用别的 UA 请求会被
+/// 拒绝（403）。所以直链必须和它的 UA 一起传递，不能分开使用。
+#[derive(Debug, Clone, Default)]
+pub struct DownloadTarget {
+    pub url: String,
+    /// 申请直链时使用的 UA；为空时调用方回退到默认浏览器 UA。
+    pub user_agent: String,
+}
+
+/// 内存后端的默认下载 UA（真实链路里由前端提供 `navigator.userAgent`）。
+pub const MEMORY_USER_AGENT: &str = "MemoryBackend/1.0 (115-plus-desktop test)";
+
 /// 挂载点背后的云端操作集合。
 pub trait CloudBackend: Send + Sync {
     /// 列出目录下的全部条目（实现方负责分页拉全）。
     fn list<'a>(&'a self, cid: &'a str) -> BackendFuture<'a, Vec<CloudItem>>;
 
-    /// 获取文件下载直链。
-    fn download_url<'a>(&'a self, pick_code: &'a str) -> BackendFuture<'a, String>;
+    /// 获取文件下载直链（含绑定的 UA）。
+    fn download_url<'a>(&'a self, pick_code: &'a str) -> BackendFuture<'a, DownloadTarget>;
 
     /// 新建目录，返回新目录 id。
     fn mkdir<'a>(&'a self, parent_cid: &'a str, name: &'a str) -> BackendFuture<'a, String>;
@@ -271,10 +285,13 @@ impl CloudBackend for MemoryBackend {
         ok(items)
     }
 
-    fn download_url<'a>(&'a self, pick_code: &'a str) -> BackendFuture<'a, String> {
+    fn download_url<'a>(&'a self, pick_code: &'a str) -> BackendFuture<'a, DownloadTarget> {
         let base = self.download_base.lock().unwrap().clone();
         match base {
-            Some(base) => ok(format!("{}/{}", base.trim_end_matches('/'), pick_code)),
+            Some(base) => ok(DownloadTarget {
+                url: format!("{}/{}", base.trim_end_matches('/'), pick_code),
+                user_agent: MEMORY_USER_AGENT.to_string(),
+            }),
             None => err(BackendError::Message("内存后端未配置下载服务".into())),
         }
     }
