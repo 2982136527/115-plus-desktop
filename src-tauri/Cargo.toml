@@ -42,6 +42,14 @@ tauri-plugin-http = "2.10.0"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-pinia = "5.0.2"
 ali-oss-rs = "0.3.1"
+# 本地 WebDAV 服务：hyper 1 + dav-server（MemLs 锁系统满足 Windows / macOS 写入要求）。
+dav-server = { version = "0.12.0", default-features = false }
+hyper = { version = "1.13.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+http = "1.6.0"
+bytes = "1.12.2"
+base64 = "0.21.7"
+percent-encoding = "2.3.2"
 fs4 = { version = "1.1.1", features = ["sync"] }
 sha1 = "0.11.0"
 # socks feature 让下载 / 更新代理支持 socks4 / socks5 协议。
@@ -66,6 +74,11 @@ tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-window-state = "2.5.1"
 tauri-plugin-process = "2.4.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# FUSE 挂载：不开 libfuse 特性，直接走 fusermount3。
+fuser = { version = "0.14.0", default-features = false, features = ["abi-7-19"] }
+libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.56.0"

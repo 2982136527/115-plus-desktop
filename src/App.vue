@@ -3,6 +3,7 @@
   import { useDownloadManager } from '@/composables/useDownloadManager';
   import { useUploadManager } from '@/composables/useUploadManager';
   import { useProxyManager } from '@/composables/useProxyManager';
+  import { useMountBridge } from '@/composables/useMountBridge';
   import { useAppExit } from '@/composables/useAppExit';
   import { useSettingStoreWithOut } from '@/store/setting';
   import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -19,6 +20,7 @@
   const { init: initDownloadManager } = useDownloadManager();
   const { init: initUploadManager } = useUploadManager();
   const { init: initProxyManager } = useProxyManager();
+  const { init: initMountBridge } = useMountBridge();
   const { init: initAppExit } = useAppExit();
 
   // 动态设置窗口最小尺寸
@@ -33,7 +35,12 @@
 
   onMounted(async () => {
     // 初始化下载/上传/代理管理器（幂等，设置事件监听 + 同步后端设置）
-    await Promise.all([initDownloadManager(), initUploadManager(), initProxyManager()]);
+    await Promise.all([
+      initDownloadManager(),
+      initUploadManager(),
+      initProxyManager(),
+      initMountBridge(),
+    ]);
 
     // 初始化托盘退出事件监听（必须在管理器初始化之后，确保能检测活跃任务）
     await initAppExit();

@@ -20,9 +20,9 @@ use super::error::{UploadResult, io_error, message_error};
 /// - 完整哈希用于文件标识/秒传判断
 /// - 前 128KB 哈希用于初始化上传时的快速校验
 #[derive(serde::Serialize, Clone)]
-pub(super) struct FileHashResult {
-    pub(super) sha1: String,
-    pub(super) pre_sha1: String,
+pub(crate) struct FileHashResult {
+    pub(crate) sha1: String,
+    pub(crate) pre_sha1: String,
 }
 
 /// 目录扫描结果里的单个文件项。
@@ -38,7 +38,7 @@ pub(super) struct LocalFileInfo {
 /// 供上传队列内部复用的哈希计算入口。
 ///
 /// 这里实际工作放进 `spawn_blocking`，避免大文件哈希计算阻塞 Tokio 异步线程池。
-pub(super) async fn compute_file_hash_internal(file_path: String) -> UploadResult<FileHashResult> {
+pub(crate) async fn compute_file_hash_internal(file_path: String) -> UploadResult<FileHashResult> {
     tokio::task::spawn_blocking(move || {
         let mut file =
             std::fs::File::open(&file_path).map_err(|e| io_error("打开文件", &file_path, e))?;
@@ -91,7 +91,7 @@ pub(super) async fn compute_file_hash_internal(file_path: String) -> UploadResul
 
 /// 计算文件指定闭区间的 SHA1，用于 115 上传的二次认证。
 /// 供上传队列内部复用的部分哈希计算入口。
-pub(super) async fn compute_partial_sha1_internal(
+pub(crate) async fn compute_partial_sha1_internal(
     file_path: String,
     start: u64,
     end: u64,

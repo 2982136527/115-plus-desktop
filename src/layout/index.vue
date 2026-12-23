@@ -130,6 +130,7 @@
     SettingOutlined,
     DownloadOutlined,
     UploadOutlined,
+    FolderOpenOutlined,
     SearchOutlined,
     InfoCircleOutlined,
     MenuFoldOutlined,
@@ -142,6 +143,7 @@
   import { useDownloadManager } from '@/composables/useDownloadManager';
   import { useModalQuerySync } from '@/composables/useModalQuerySync';
   import { useUploadManager } from '@/composables/useUploadManager';
+  import { useMountBridge } from '@/composables/useMountBridge';
   import { useCheckUpdate } from '@/composables/useCheckUpdate';
 
   const route = useRoute();
@@ -195,6 +197,15 @@
       ),
     },
     {
+      label: () => <RouterLink to="/mount">挂载</RouterLink>,
+      key: 'Mount',
+      icon: () => (
+        <NIcon>
+          <FolderOpenOutlined />
+        </NIcon>
+      ),
+    },
+    {
       label: () => <RouterLink to="/setting">设置</RouterLink>,
       key: 'Setting',
       icon: () => (
@@ -238,8 +249,11 @@
   const { pauseAllTasks: pauseAllUploads } = useUploadManager();
   const { checkForUpdate } = useCheckUpdate();
 
+  const { stopMount } = useMountBridge();
+
   const handleLogout = async () => {
-    await Promise.all([pauseAllDownloads(), pauseAllUploads()]);
+    // 退出登录后挂载会带着失效的 token 继续请求，先停掉。
+    await Promise.all([pauseAllDownloads(), pauseAllUploads(), stopMount().catch(() => {})]);
     userStore.logout();
   };
 
