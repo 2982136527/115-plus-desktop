@@ -152,6 +152,16 @@ impl MemoryBackend {
             .map(|node| node.data.clone())
     }
 
+    /// 按条目 id 读取内容（测试里的本地 CDN mock 用它出字节）。
+    pub fn read_by_id(&self, id: &str) -> Option<Vec<u8>> {
+        let state = self.state.lock().unwrap();
+        state
+            .nodes
+            .get(id)
+            .filter(|node| !node.is_dir)
+            .map(|node| node.data.clone())
+    }
+
     /// 目录下所有条目名称（测试断言用）。
     pub fn child_names(&self, cid: &str) -> Vec<String> {
         let state = self.state.lock().unwrap();

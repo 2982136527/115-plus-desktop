@@ -189,8 +189,8 @@ mod platform_impl {
                 Err(_) => return ROOT_INO,
             };
             if let Some(ino) = state.index.get(&path).copied() {
-                if let Some(inode) = state.inodes.get_mut(&ino) {
-                    inode.item = item;
+                if let (Some(inode), Some(item)) = (state.inodes.get_mut(&ino), item) {
+                    inode.item = Some(item);
                 }
                 return ino;
             }
@@ -255,10 +255,14 @@ mod platform_impl {
         }
 
         /// 统一的写句柄创建：解析父目录 cid、记录旧版本 id、建立临时文件。
+        ///
+        /// `seed` 为真时先把云端已有内容下载到临时文件，保证在已有文件上
+        /// 做随机写 / 追加写（`>>`、`dd conv=notrunc`）不会丢掉前半段内容。
         fn create_write_handle(
             &self,
             name: &str,
             segments: &[String],
+            seed: bool,
         ) -> Result<WriteHandle, FsError> {
             let parent_segments = segments[..segments.len().saturating_sub(1)].to_vec();
             let existing = self.block_on(self.fs.lookup_item(segments))?;
@@ -267,13 +271,30 @@ mod platform_impl {
             let temp_dir = std::env::temp_dir().join("oof-plus-mount");
             std::fs::create_dir_all(&temp_dir).map_err(|_| FsError::GeneralFailure)?;
             let temp = temp_dir.join(format!("fuse-{}", uuid::Uuid::new_v4()));
-            let file = OpenOptions::new()
+            let mut file = OpenOptions::new()
                 .create(true)
                 .read(true)
                 .write(true)
                 .truncate(true)
                 .open(&temp)
                 .map_err(|_| FsError::GeneralFailure)?;
+
+            let mut size = 0u64;
+            if seed {
+                self.block_on(async {
+                    let mut reader = self.fs.open_read(segments).await?;
+                    loop {
+                        let chunk = reader.read_bytes(256 * 1024).await?;
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        file.write_all(&chunk)
+                            .map_err(|_| FsError::GeneralFailure)?;
+                    }
+                    Ok::<(), FsError>(())
+                })?;
+                size = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+            }
 
             Ok(WriteHandle {
                 file,
@@ -283,7 +304,7 @@ mod platform_impl {
                 existing_id: existing.map(|item| item.id),
                 backend: self.fs.backend_ref(),
                 invalidate: self.fs.invalidator(),
-                size: 0,
+                size,
                 uploaded: false,
             })
         }
@@ -397,7 +418,9 @@ mod platform_impl {
             let write = flags & libc::O_ACCMODE != libc::O_RDONLY;
             if write {
                 let name = path.last().cloned().unwrap_or_default();
-                match self.create_write_handle(&name, &path) {
+                // 不带 O_TRUNC 的写打开（追加写、局部覆写）需要先把旧内容落到临时文件。
+                let seed = flags & libc::O_TRUNC == 0;
+                match self.create_write_handle(&name, &path, seed) {
                     Ok(handle) => {
                         let fh = self.alloc_fh(Handle::Write(handle));
                         reply.opened(fh, 0);
@@ -538,7 +561,7 @@ mod platform_impl {
                 return;
             };
             let name = name.to_string_lossy().to_string();
-            match self.create_write_handle(&name, &path) {
+            match self.create_write_handle(&name, &path, false) {
                 Ok(handle) => {
                     let item = CloudItem {
                         id: String::new(),
@@ -652,7 +675,7 @@ mod platform_impl {
                 // 只支持截断到 0（`> file` / `truncate -s 0`）。云端不支持原地随机写。
                 Some(0) => {
                     let name = path.last().cloned().unwrap_or_default();
-                    let handle = match self.create_write_handle(&name, &path) {
+                    let handle = match self.create_write_handle(&name, &path, false) {
                         Ok(handle) => handle,
                         Err(err) => {
                             reply.error(errno(&err));
