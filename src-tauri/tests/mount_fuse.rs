@@ -4,11 +4,10 @@
 
 #![cfg(target_os = "linux")]
 
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use dav_server::body::Body;
@@ -23,25 +22,23 @@ use tokio::net::TcpListener;
 
 const A_TXT: &[u8] = b"hello world";
 
-type BlobStore = Arc<Mutex<HashMap<String, Vec<u8>>>>;
-
-async fn spawn_blob_server() -> (String, BlobStore) {
-    let store: BlobStore = Arc::new(Mutex::new(HashMap::new()));
+/// 本地 CDN mock：直接按 pick_code 从内存后端取字节。
+async fn spawn_blob_server(backend: Arc<MemoryBackend>) -> String {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let task_store = store.clone();
+    let task_backend = backend;
 
     tokio::spawn(async move {
         loop {
             let Ok((stream, _)) = listener.accept().await else {
                 break;
             };
-            let store = task_store.clone();
+            let backend = task_backend.clone();
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
                 let service = service_fn(move |req: Request<Incoming>| {
-                    let store = store.clone();
-                    async move { Ok::<_, Infallible>(serve_blob(&store, &req)) }
+                    let backend = backend.clone();
+                    async move { Ok::<_, Infallible>(serve_blob(&backend, &req)) }
                 });
                 let _ = hyper::server::conn::http1::Builder::new()
                     .serve_connection(io, service)
@@ -50,12 +47,12 @@ async fn spawn_blob_server() -> (String, BlobStore) {
         }
     });
 
-    (base, store)
+    base
 }
 
-fn serve_blob(store: &BlobStore, req: &Request<Incoming>) -> Response<Body> {
+fn serve_blob(backend: &MemoryBackend, req: &Request<Incoming>) -> Response<Body> {
     let key = req.uri().path().trim_start_matches('/').to_string();
-    let data = store.lock().unwrap().get(&key).cloned();
+    let data = backend.read_by_id(&key);
     match data {
         Some(bytes) => Response::new(Body::from(Bytes::from(bytes))),
         None => {
@@ -80,13 +77,11 @@ async fn fuse_mount_roundtrip() {
         return;
     }
 
-    let (blob_base, blobs) = spawn_blob_server().await;
     let backend = Arc::new(MemoryBackend::new());
-    backend.set_download_base(Some(blob_base));
-
     let docs_id = backend.insert_dir("0", "docs");
-    let a_id = backend.insert_file(&docs_id, "a.txt", A_TXT.to_vec());
-    blobs.lock().unwrap().insert(a_id, A_TXT.to_vec());
+    backend.insert_file(&docs_id, "a.txt", A_TXT.to_vec());
+    let blob_base = spawn_blob_server(backend.clone()).await;
+    backend.set_download_base(Some(blob_base));
 
     let cloud_fs = Arc::new(CloudFs::new(
         backend.clone(),
@@ -119,6 +114,19 @@ async fn fuse_mount_roundtrip() {
     assert_eq!(
         backend.read_file("uploaded.txt").as_deref(),
         Some(&b"uploaded body"[..])
+    );
+
+    // 追加写：保留原内容（需要先把云端旧内容落到临时文件）。
+    use std::io::Write as _;
+    let mut append = std::fs::OpenOptions::new()
+        .append(true)
+        .open(mount_dir.join("docs/uploaded.txt"))
+        .unwrap();
+    append.write_all(b" + tail").unwrap();
+    drop(append);
+    assert_eq!(
+        backend.read_file("uploaded.txt").as_deref(),
+        Some(&b"uploaded body + tail"[..])
     );
 
     // mv：重命名。
