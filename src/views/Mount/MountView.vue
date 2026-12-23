@@ -183,7 +183,7 @@
   } = useMountBridge();
 
   // 根目录在挂载设置里的展示名：115 没有根目录的详情可查。
-  const ROOT_FOLDER_NAME = '我的文件';
+  const ROOT_FOLDER_NAME = '根目录';
 
   const folderModalShow = ref(false);
   const busy = ref(false);
@@ -359,7 +359,7 @@
 
   onMounted(async () => {
     fuseReady.value = await fuseAvailable();
-    // 旧版本选根目录时名称取不到（当时会弹参数错误），这里补齐，避免挂载点变成 ~/115/0。
+    // 旧版本选根目录时名称取不到（当时会弹参数错误），这里补齐，显示与状态都用「根目录」。
     if (setting.cid === '0' && !setting.name) {
       setting.name = ROOT_FOLDER_NAME;
     }

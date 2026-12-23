@@ -35,6 +35,9 @@ use fs::CloudFs;
 use fuse::FuseMount;
 use server::{DavServerConfig, RunningServer};
 
+/// 挂载根目录时展示的默认名称。
+const ROOT_MOUNT_NAME: &str = "根目录";
+
 /// 前端传入的挂载配置。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,7 +58,7 @@ pub struct MountConfig {
     /// 挂载方式：`fuse`（Linux 默认）或 `webdav`。
     #[serde(default)]
     pub mode: String,
-    /// FUSE 挂载点，留空时用 `~/115/<名称>`。
+    /// FUSE 挂载点，留空时根目录用 `~/115`，子文件夹用 `~/115/<名称>`。
     #[serde(default)]
     pub fuse_path: String,
 }
@@ -86,7 +89,12 @@ impl MountConfig {
             self.username = "115plus".to_string();
         }
         if self.name.trim().is_empty() {
-            self.name = self.cid.clone();
+            // 根目录没有可读名字，用固定文案，避免挂载状态和挂载点变成 “0”。
+            self.name = if self.cid == backend::ROOT_CID {
+                ROOT_MOUNT_NAME.to_string()
+            } else {
+                self.cid.clone()
+            };
         }
         self
     }
@@ -101,21 +109,27 @@ impl MountConfig {
         }
     }
 
-    /// FUSE 挂载点：留空时挂到 `~/115/<名称>`。
+    /// FUSE 挂载点：留空时根目录直接挂到 `~/115`，子文件夹挂到 `~/115/<名称>`。
     fn fuse_mount_point(&self) -> std::path::PathBuf {
         let configured = self.fuse_path.trim();
         if !configured.is_empty() {
             return std::path::PathBuf::from(expand_home(configured));
         }
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        self.fuse_mount_point_under(std::path::Path::new(&home))
+    }
+
+    fn fuse_mount_point_under(&self, home: &std::path::Path) -> std::path::PathBuf {
+        let base = home.join("115");
+        if self.cid == backend::ROOT_CID {
+            return base;
+        }
         let name = if self.name.trim().is_empty() {
-            "115"
+            self.cid.as_str()
         } else {
             self.name.trim()
         };
-        std::path::PathBuf::from(home)
-            .join("115")
-            .join(sanitize_name(name))
+        base.join(sanitize_name(name))
     }
 }
 
@@ -509,5 +523,60 @@ pub fn init(app: &App) {
 
     if let Err(err) = bind_mount_to_setting_store(app) {
         log::warn!("[挂载] 监听挂载设置失败：{}", err);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn config(cid: &str) -> MountConfig {
+        MountConfig {
+            cid: cid.to_string(),
+            name: String::new(),
+            port: 0,
+            allow_lan: false,
+            username: String::new(),
+            password: String::new(),
+            mode: String::new(),
+            fuse_path: String::new(),
+        }
+    }
+
+    #[test]
+    fn root_without_name_uses_folder_label() {
+        let config = config("0").normalized();
+        assert_eq!(config.cid, "0");
+        assert_eq!(config.name, ROOT_MOUNT_NAME);
+    }
+
+    #[test]
+    fn root_mounts_under_home_115() {
+        let config = config("0").normalized();
+        assert_eq!(
+            config.fuse_mount_point_under(Path::new("/home/tester")),
+            Path::new("/home/tester/115")
+        );
+    }
+
+    #[test]
+    fn subfolder_without_name_falls_back_to_cid() {
+        let config = config("123456").normalized();
+        assert_eq!(config.name, "123456");
+        assert_eq!(
+            config.fuse_mount_point_under(Path::new("/home/tester")),
+            Path::new("/home/tester/115/123456")
+        );
+    }
+
+    #[test]
+    fn configured_fuse_path_wins_over_default() {
+        let mut config = config("0");
+        config.fuse_path = "/mnt/115".to_string();
+        assert_eq!(
+            config.normalized().fuse_mount_point(),
+            std::path::PathBuf::from("/mnt/115")
+        );
     }
 }
