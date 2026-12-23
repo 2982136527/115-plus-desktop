@@ -7,7 +7,7 @@
 use std::convert::Infallible;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use dav_server::body::Body;
@@ -15,18 +15,20 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use oof_plus_desktop_lib::mount::backend::MemoryBackend;
+use oof_plus_desktop_lib::mount::backend::{MEMORY_USER_AGENT, MemoryBackend};
 use oof_plus_desktop_lib::mount::fs::CloudFs;
 use oof_plus_desktop_lib::mount::fuse;
 use tokio::net::TcpListener;
 
 const A_TXT: &[u8] = b"hello world";
 
-/// 本地 CDN mock：直接按 pick_code 从内存后端取字节。
-async fn spawn_blob_server(backend: Arc<MemoryBackend>) -> String {
+/// 本地 CDN mock：直接按 pick_code 从内存后端取字节，并记录请求的 `User-Agent`。
+async fn spawn_blob_server(backend: Arc<MemoryBackend>) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let task_backend = backend;
+    let agents: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let task_agents = agents.clone();
 
     tokio::spawn(async move {
         loop {
@@ -34,11 +36,22 @@ async fn spawn_blob_server(backend: Arc<MemoryBackend>) -> String {
                 break;
             };
             let backend = task_backend.clone();
+            let agents = task_agents.clone();
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
                 let service = service_fn(move |req: Request<Incoming>| {
                     let backend = backend.clone();
-                    async move { Ok::<_, Infallible>(serve_blob(&backend, &req)) }
+                    let agents = agents.clone();
+                    async move {
+                        let agent = req
+                            .headers()
+                            .get("User-Agent")
+                            .and_then(|value| value.to_str().ok())
+                            .unwrap_or_default()
+                            .to_string();
+                        agents.lock().unwrap().push(agent);
+                        Ok::<_, Infallible>(serve_blob(&backend, &req))
+                    }
                 });
                 let _ = hyper::server::conn::http1::Builder::new()
                     .serve_connection(io, service)
@@ -47,7 +60,7 @@ async fn spawn_blob_server(backend: Arc<MemoryBackend>) -> String {
         }
     });
 
-    base
+    (base, agents)
 }
 
 fn serve_blob(backend: &MemoryBackend, req: &Request<Incoming>) -> Response<Body> {
@@ -80,7 +93,7 @@ async fn fuse_mount_roundtrip() {
     let backend = Arc::new(MemoryBackend::new());
     let docs_id = backend.insert_dir("0", "docs");
     backend.insert_file(&docs_id, "a.txt", A_TXT.to_vec());
-    let blob_base = spawn_blob_server(backend.clone()).await;
+    let (blob_base, agents) = spawn_blob_server(backend.clone()).await;
     backend.set_download_base(Some(blob_base));
 
     let cloud_fs = Arc::new(CloudFs::new(
@@ -97,9 +110,17 @@ async fn fuse_mount_roundtrip() {
     assert!(listing.contains("docs"), "ls 应列出 docs，实际：{listing}");
     assert!(output.status.success());
 
-    // cat：读到云端文件内容。
+    // cat：读到云端文件内容，且 CDN 收到的是直链绑定的 UA。
     let content = std::fs::read(mount_dir.join("docs/a.txt")).unwrap();
     assert_eq!(content, A_TXT);
+    {
+        let seen = agents.lock().unwrap().clone();
+        assert!(!seen.is_empty(), "CDN 应至少收到一次读取请求");
+        assert!(
+            seen.iter().all(|agent| agent == MEMORY_USER_AGENT),
+            "CDN 请求应携带直链绑定的 UA {MEMORY_USER_AGENT}，实际：{seen:?}"
+        );
+    }
 
     // mkdir：写到云端。
     std::fs::create_dir(mount_dir.join("newdir")).unwrap();

@@ -16,7 +16,9 @@ use tokio::sync::oneshot;
 use tokio::time::{Duration, timeout};
 use uuid::Uuid;
 
-use super::backend::{BackendError, BackendFuture, CloudBackend, CloudItem, ROOT_CID};
+use super::backend::{
+    BackendError, BackendFuture, CloudBackend, CloudItem, DownloadTarget, ROOT_CID,
+};
 
 /// 单次桥接请求的等待上限。
 const BRIDGE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -125,6 +127,9 @@ struct ListResponse {
 #[serde(rename_all = "camelCase")]
 struct UrlResponse {
     url: String,
+    /// 前端申请直链时使用的 `navigator.userAgent`，CDN 校验时要求一致。
+    #[serde(default)]
+    user_agent: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -320,7 +325,7 @@ impl CloudBackend for BridgeBackend {
         })
     }
 
-    fn download_url<'a>(&'a self, pick_code: &'a str) -> BackendFuture<'a, String> {
+    fn download_url<'a>(&'a self, pick_code: &'a str) -> BackendFuture<'a, DownloadTarget> {
         Box::pin(async move {
             let response: UrlResponse = self
                 .resolver
@@ -334,7 +339,10 @@ impl CloudBackend for BridgeBackend {
             if response.url.trim().is_empty() {
                 return Err(BackendError::Message("下载直链为空".into()));
             }
-            Ok(response.url)
+            Ok(DownloadTarget {
+                url: response.url,
+                user_agent: response.user_agent,
+            })
         })
     }
 

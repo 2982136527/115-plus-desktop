@@ -89,7 +89,8 @@ const executeRequest = async (payload: MountApiRequest): Promise<unknown> => {
       const pickCode = asString(payload.pickCode);
       const res = await fileDownloadUrl({ pick_code: pickCode });
       const first = Object.values(res.data ?? {})[0];
-      return { url: first?.url?.url ?? '' };
+      // 直链与申请时的 UA 绑定，CDN 校验不一致会 403，必须把 UA 一并回填。
+      return { url: first?.url?.url ?? '', userAgent: navigator.userAgent };
     }
     case 'mkdir': {
       const res = await addFolder({

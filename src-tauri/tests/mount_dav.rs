@@ -13,23 +13,28 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use oof_plus_desktop_lib::mount::backend::{CloudBackend, MemoryBackend};
+use oof_plus_desktop_lib::mount::backend::{CloudBackend, MEMORY_USER_AGENT, MemoryBackend};
 use oof_plus_desktop_lib::mount::fs::CloudFs;
 use oof_plus_desktop_lib::mount::server::{DavServerConfig, RunningServer, start};
 use tokio::net::TcpListener;
 
 type BlobStore = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+type UserAgents = Arc<Mutex<Vec<String>>>;
 
 const A_TXT: &[u8] = b"hello world";
 const B_TXT: &[u8] = b"second file";
 
 /// 起一个极简 CDN：`GET /<pick_code>` 返回对应内容，支持单区间 Range。
-async fn spawn_blob_server() -> (String, BlobStore) {
+///
+/// 同时记录每个请求的 `User-Agent`，用来验证挂载读取用的是直链绑定的 UA。
+async fn spawn_blob_server() -> (String, BlobStore, UserAgents) {
     let store: BlobStore = Arc::new(Mutex::new(HashMap::new()));
+    let user_agents: UserAgents = Arc::new(Mutex::new(Vec::new()));
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
     let base = format!("http://{addr}");
     let task_store = store.clone();
+    let task_agents = user_agents.clone();
 
     tokio::spawn(async move {
         loop {
@@ -37,11 +42,22 @@ async fn spawn_blob_server() -> (String, BlobStore) {
                 break;
             };
             let store = task_store.clone();
+            let agents = task_agents.clone();
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
                 let service = service_fn(move |req: Request<Incoming>| {
                     let store = store.clone();
-                    async move { Ok::<_, Infallible>(serve_blob(&store, &req)) }
+                    let agents = agents.clone();
+                    async move {
+                        let agent = req
+                            .headers()
+                            .get("User-Agent")
+                            .and_then(|value| value.to_str().ok())
+                            .unwrap_or_default()
+                            .to_string();
+                        agents.lock().unwrap().push(agent);
+                        Ok::<_, Infallible>(serve_blob(&store, &req))
+                    }
                 });
                 let _ = hyper::server::conn::http1::Builder::new()
                     .serve_connection(io, service)
@@ -50,7 +66,7 @@ async fn spawn_blob_server() -> (String, BlobStore) {
         }
     });
 
-    (base, store)
+    (base, store, user_agents)
 }
 
 fn serve_blob(store: &BlobStore, req: &Request<Incoming>) -> Response<dav_server_body::Body> {
@@ -103,6 +119,7 @@ struct Fixture {
     server: RunningServer,
     backend: Arc<MemoryBackend>,
     client: reqwest::Client,
+    user_agents: UserAgents,
 }
 
 impl Fixture {
@@ -112,7 +129,7 @@ impl Fixture {
 }
 
 async fn setup(allow_lan: bool) -> Fixture {
-    let (blob_base, blobs) = spawn_blob_server().await;
+    let (blob_base, blobs, user_agents) = spawn_blob_server().await;
 
     let backend = Arc::new(MemoryBackend::new());
     backend.set_download_base(Some(blob_base));
@@ -146,6 +163,7 @@ async fn setup(allow_lan: bool) -> Fixture {
         server,
         backend,
         client: reqwest::Client::new(),
+        user_agents,
     }
 }
 
@@ -231,6 +249,30 @@ async fn get_and_head_return_bytes() {
             .get("Content-Length")
             .and_then(|value| value.to_str().ok()),
         Some(A_TXT.len().to_string().as_str())
+    );
+
+    fixture.server.shutdown().await;
+}
+
+#[tokio::test]
+async fn get_uses_user_agent_bound_to_download_url() {
+    let fixture = setup(false).await;
+
+    // 115 的直链与申请时的 UA 绑定，读文件必须用后端给的 UA 请求 CDN。
+    let response = fixture
+        .client
+        .get(fixture.url("/docs/a.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap().as_ref(), A_TXT);
+
+    let agents = fixture.user_agents.lock().unwrap().clone();
+    assert!(!agents.is_empty(), "CDN 应至少收到一次请求");
+    assert!(
+        agents.iter().all(|agent| agent == MEMORY_USER_AGENT),
+        "CDN 请求应携带直链绑定的 UA {MEMORY_USER_AGENT}，实际：{agents:?}"
     );
 
     fixture.server.shutdown().await;

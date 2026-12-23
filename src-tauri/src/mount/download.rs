@@ -19,7 +19,7 @@ use reqwest::StatusCode;
 use reqwest::header::{CONTENT_RANGE, HeaderValue, RANGE, USER_AGENT};
 use tauri::{AppHandle, Manager};
 
-use super::backend::{BackendError, CloudBackend, CloudItem};
+use super::backend::{BackendError, CloudBackend, CloudItem, DownloadTarget};
 use super::fs::CloudMeta;
 use crate::proxy::{ProxyDecision, ProxyFeature, ProxyState};
 
@@ -43,9 +43,11 @@ pub fn map_backend_error(error: BackendError) -> FsError {
 }
 
 /// 直链缓存：同一 pick_code 在 TTL 内复用，避免每次 GET 都请求 115。
+///
+/// 直链和它的绑定 UA 一起缓存，保证请求 CDN 时两者始终配套。
 #[derive(Clone, Default)]
 pub struct UrlCache {
-    inner: Arc<Mutex<HashMap<String, (String, Instant)>>>,
+    inner: Arc<Mutex<HashMap<String, (DownloadTarget, Instant)>>>,
 }
 
 impl UrlCache {
@@ -53,19 +55,19 @@ impl UrlCache {
         Self::default()
     }
 
-    pub fn get(&self, pick_code: &str) -> Option<String> {
+    pub fn get(&self, pick_code: &str) -> Option<DownloadTarget> {
         let cache = self.inner.lock().ok()?;
-        let (url, at) = cache.get(pick_code)?;
+        let (target, at) = cache.get(pick_code)?;
         if at.elapsed() < URL_TTL {
-            Some(url.clone())
+            Some(target.clone())
         } else {
             None
         }
     }
 
-    pub fn put(&self, pick_code: &str, url: String) {
+    pub fn put(&self, pick_code: &str, target: DownloadTarget) {
         if let Ok(mut cache) = self.inner.lock() {
-            cache.insert(pick_code.to_string(), (url, Instant::now()));
+            cache.insert(pick_code.to_string(), (target, Instant::now()));
         }
     }
 
@@ -151,25 +153,31 @@ impl ReadFile {
         }
     }
 
-    async fn resolve_url(&mut self) -> Result<String, FsError> {
-        if let Some(url) = self.urls.get(&self.item.pick_code) {
-            return Ok(url);
+    async fn resolve_url(&mut self) -> Result<DownloadTarget, FsError> {
+        if let Some(target) = self.urls.get(&self.item.pick_code) {
+            return Ok(target);
         }
-        let url = self
+        let target = self
             .backend
             .download_url(&self.item.pick_code)
             .await
             .map_err(map_backend_error)?;
-        self.urls.put(&self.item.pick_code, url.clone());
-        Ok(url)
+        self.urls.put(&self.item.pick_code, target.clone());
+        Ok(target)
     }
 
     /// 建立（或重建）从当前 `pos` 开始的字节流。
     async fn start_stream(&mut self) -> FsResult<()> {
         loop {
-            let url = self.resolve_url().await?;
+            let target = self.resolve_url().await?;
+            // 115 的直链与申请时的 UA 绑定，必须用后端返回的 UA 请求 CDN。
+            let user_agent = if target.user_agent.trim().is_empty() {
+                BROWSER_UA
+            } else {
+                target.user_agent.as_str()
+            };
             let range = HeaderValue::from_str(&format!("bytes={}-", self.pos));
-            let mut request = self.client.get(&url).header(USER_AGENT, BROWSER_UA);
+            let mut request = self.client.get(&target.url).header(USER_AGENT, user_agent);
             if let Ok(range) = range {
                 request = request.header(RANGE, range);
             }
