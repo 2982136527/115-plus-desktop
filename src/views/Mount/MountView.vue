@@ -182,6 +182,9 @@
     fixWindowsEnv,
   } = useMountBridge();
 
+  // 根目录在挂载设置里的展示名：115 没有根目录的详情可查。
+  const ROOT_FOLDER_NAME = '我的文件';
+
   const folderModalShow = ref(false);
   const busy = ref(false);
   const mounting = ref(false);
@@ -226,11 +229,17 @@
 
   const handleSelectFolder = async (cid: string) => {
     setting.cid = cid;
+    // 115 的 folder/get_info 不接受根目录 id 0，会直接返回“参数错误”，根目录用固定展示名。
+    if (!cid || cid === '0') {
+      setting.name = ROOT_FOLDER_NAME;
+      return;
+    }
     try {
       const res = await fileDetail({ file_id: cid });
       setting.name = res.data?.file_name ?? '';
     } catch (error) {
       console.error('[挂载] 读取文件夹信息失败:', error);
+      setting.name = '';
     }
   };
 
@@ -350,6 +359,10 @@
 
   onMounted(async () => {
     fuseReady.value = await fuseAvailable();
+    // 旧版本选根目录时名称取不到（当时会弹参数错误），这里补齐，避免挂载点变成 ~/115/0。
+    if (setting.cid === '0' && !setting.name) {
+      setting.name = ROOT_FOLDER_NAME;
+    }
     if (fuseReady.value && settingStore.mountSetting.mode === 'webdav' && !status.value.running) {
       // 第一次进入页面时，Linux 上默认推荐 FUSE。
       if (!settingStore.mountSetting.cid) {
