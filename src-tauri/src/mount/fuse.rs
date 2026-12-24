@@ -28,7 +28,7 @@ mod platform_impl {
     use super::super::fs::CloudFs;
 
     const ROOT_INO: u64 = 1;
-    const CACHE_TTL: Duration = Duration::from_secs(1);
+    const CACHE_TTL: Duration = Duration::from_secs(30);
     const CREATE_TIME: Duration = Duration::from_secs(1);
 
     fn uid() -> u32 {
